@@ -1,8 +1,25 @@
 // SmartAttend Central Configuration
-window.SMART_ATTEND_CONFIG = {
-    // The compatibility Node.js server URL
-    SCRIPT_URL: 'https://smartattend-o2te.onrender.com'
-};
+(function() {
+    // Priority: custom override -> default production URL
+    const customUrl = (typeof localStorage !== 'undefined' && localStorage.getItem('smartattend_server_url')) || '';
+    const SCRIPT_URL = customUrl || 'https://smartattend-o2te.onrender.com';
+
+    window.SMART_ATTEND_CONFIG = {
+        SCRIPT_URL: SCRIPT_URL
+    };
+
+    // Automatic Server Warmup (Zero-Latency Pre-Warming Engine)
+    // As soon as any portal page loads, ping /health in the background.
+    // By the time the user types their email/password and clicks submit,
+    // the server and TCP/TLS socket are already warm and active.
+    if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+        try {
+            window.fetch(`${SCRIPT_URL}/health`, { method: 'GET', keepalive: true })
+                .then(r => r.json())
+                .catch(() => {});
+        } catch (_) {}
+    }
+})();
 
 // Global fetch interceptor to automatically inject JWT authentication headers
 (function() {

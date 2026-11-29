@@ -87,7 +87,7 @@ document.getElementById('loginForm').addEventListener('submit', async function (
 
 			setTimeout(() => {
 				window.location.replace('dashboard1.html');
-			}, 2000);
+			}, 150);
 		} else {
 			// Invalid credentials
 			errorDiv.innerText = 'Invalid email or password.';
@@ -254,7 +254,7 @@ async function verify2FAOTP() {
 
 			setTimeout(() => {
 				window.location.replace('dashboard1.html');
-			}, 1500);
+			}, 150);
 		} else {
 			otpError.innerText = result.message || 'Invalid OTP. Please try again.';
 			otpError.style.display = 'block';

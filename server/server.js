@@ -621,6 +621,7 @@ async function logActivity(action, details) {
 // MED-5: In-memory Map is kept for speed, but lockouts are also persisted to Supabase
 // so they survive server restarts. On startup, in-memory state is hydrated from DB.
 const accountLockouts = new Map();
+const _professorDeptCache = new Map(); // High-speed cache: email -> department table ('BCA', 'MCA', etc.)
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const ACCOUNT_LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15-minute lockout
 
@@ -1705,18 +1706,43 @@ app.get('/', authenticateToken, async (req, res) => {
     // ── C. DIRECT SHEET FETCHING ROUTING ──
     if (sheet === 'professor') {
       const deptSheets = ['BCA', 'MCA', 'BBA', 'MBA'];
-      let allProfs = [];
+      const cleanEmail = email ? email.toString().toLowerCase().trim() : '';
 
-      for (const table of deptSheets) {
-        let query = supabase.from(table).select('*');
-        if (email) query = query.eq('Email', email);
-        
-        const { data, error } = await query;
-        if (!error && data) {
-          allProfs = allProfs.concat(data.map(formatProfessor));
+      // High-speed path 1: Check cached department table if email is provided
+      if (cleanEmail && _professorDeptCache.has(cleanEmail)) {
+        const cachedTable = _professorDeptCache.get(cleanEmail);
+        const { data, error } = await supabase.from(cachedTable).select('*').ilike('Email', cleanEmail);
+        if (!error && data && data.length > 0) {
+          return res.json(data.map(formatProfessor));
         }
       }
-      return res.json(allProfs);
+
+      // High-speed path 2: If email provided, query all departments in PARALLEL
+      if (cleanEmail) {
+        const deptQueries = deptSheets.map(async (table) => {
+          try {
+            const { data, error } = await supabase.from(table).select('*').ilike('Email', cleanEmail);
+            if (!error && data && data.length > 0) {
+              _professorDeptCache.set(cleanEmail, table);
+              return data.map(formatProfessor);
+            }
+          } catch (_) {}
+          return [];
+        });
+        const results = await Promise.all(deptQueries);
+        return res.json(results.flat());
+      }
+
+      // High-speed path 3: Fetch all departments in parallel
+      const allDeptQueries = deptSheets.map(async (table) => {
+        try {
+          const { data, error } = await supabase.from(table).select('*');
+          if (!error && data) return data.map(formatProfessor);
+        } catch (_) {}
+        return [];
+      });
+      const allResults = await Promise.all(allDeptQueries);
+      return res.json(allResults.flat());
     }
 
     if (sheet === 'admin') {
@@ -3253,33 +3279,45 @@ Return ONLY valid JSON:
         user = dbUser;
         matchedTable = 'ADMIN';
       } else if (role === 'professor') {
-        // 1. Try unified professors table first (fast single lookup)
-        try {
-          const { data: unifiedProf } = await supabase
-            .from('professors')
-            .select('*')
-            .ilike('Email', cleanEmail)
-            .single();
-          if (unifiedProf) {
-            user = unifiedProf;
-            matchedTable = 'professors';
-          }
-        } catch (_) { /* fallback to legacy department tables */ }
-
-        // 2. Legacy fallback: check specific department tables if not found in unified table
-        if (!user) {
-          const deptSheets = ['BCA', 'MCA', 'BBA', 'MBA'];
-          for (const t of deptSheets) {
+        // High-speed lookup 1: In-memory cached department (0 roundtrips wasted)
+        if (_professorDeptCache.has(cleanEmail)) {
+          const cachedDept = _professorDeptCache.get(cleanEmail);
+          try {
             const { data: prof } = await supabase
-              .from(t)
+              .from(cachedDept)
               .select('*')
               .ilike('Email', cleanEmail)
               .single();
             if (prof) {
               user = prof;
-              matchedTable = t;
-              break;
+              matchedTable = cachedDept;
             }
+          } catch (_) {}
+        }
+
+        // High-speed lookup 2: Parallel department queries if not found in cache
+        if (!user) {
+          const deptSheets = ['BCA', 'MCA', 'BBA', 'MBA'];
+          const parallelLookups = deptSheets.map(async (t) => {
+            try {
+              const { data: prof } = await supabase
+                .from(t)
+                .select('*')
+                .ilike('Email', cleanEmail)
+                .limit(1);
+              if (prof && prof.length > 0) {
+                return { prof: prof[0], table: t };
+              }
+            } catch (_) {}
+            return null;
+          });
+
+          const results = await Promise.all(parallelLookups);
+          const match = results.find(r => r !== null);
+          if (match) {
+            user = match.prof;
+            matchedTable = match.table;
+            _professorDeptCache.set(cleanEmail, matchedTable);
           }
         }
       }
@@ -5516,6 +5554,9 @@ if (require.main === module) {
     
     // Set up hourly automatic cleanup
     setInterval(cleanExpiredOtps, 60 * 60 * 1000);
+
+    // Phase 7: Activate keep-alive self-ping on Render to prevent cold-sleep
+    initKeepAlive();
   });
 }
 

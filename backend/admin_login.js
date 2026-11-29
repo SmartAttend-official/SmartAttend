@@ -68,7 +68,7 @@ document.getElementById('adminLoginForm').addEventListener('submit', async funct
 
 			setTimeout(() => {
 				window.location.replace('admin_dashboard.html');
-			}, 1000);
+			}, 150);
 		} else {
 			// Fail
 			errorDiv.innerText = 'Invalid Admin credentials.';
@@ -222,7 +222,7 @@ async function verifyAdmin2FAOTP() {
 
 			setTimeout(() => {
 				window.location.replace('admin_dashboard.html');
-			}, 1500);
+			}, 150);
 		} else {
 			otpError.innerText = result.message || 'Invalid OTP. Please try again.';
 			otpError.style.display = 'block';
