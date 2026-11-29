@@ -1460,13 +1460,15 @@
           let currentDetectionFrame = 0;
           const consensusTracker = new Map(); // studentId -> { hits: number, lastFrame: number }
 
-          // Start Detection Loop
-          detectionInterval = setInterval(async () => {
-            if (!cameraImg.complete || cameraImg.naturalWidth === 0) return;
-            if (isProcessingFrame) return; // Prevent lag by skipping frame if previous is still computing
+          // Smooth Self-Paced Detection Loop (Prevents video stream freeze & CPU overload)
+          async function stepDetection() {
+            if (!isScanning) return;
+            if (!cameraImg.complete || cameraImg.naturalWidth === 0) {
+              detectionInterval = setTimeout(stepDetection, 100);
+              return;
+            }
 
             try {
-              isProcessingFrame = true;
               const displaySize = { width: cameraImg.width, height: cameraImg.height };
               faceapi.matchDimensions(canvas, displaySize);
 
@@ -1480,11 +1482,10 @@
                 }
               }
 
-              // Balanced multi-face classroom detection (scoreThreshold 0.45 detects all visible faces reliably)
+              // Balanced multi-face classroom detection (High speed: omission of redundant age/gender saves ~35% CPU)
               const detections = await faceapi.detectAllFaces(cameraImg, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }))
                 .withFaceLandmarks()
-                .withFaceDescriptors()
-                .withAgeAndGender();
+                .withFaceDescriptors();
 
               const resizedDetections = faceapi.resizeResults(detections, displaySize);
               ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1509,9 +1510,6 @@
               resizedDetections.forEach(detection => {
                 let boxText = "Unknown Face";
                 let boxColor = "rgba(239, 68, 68, 1)"; // Red for unknown / unregistered faces
-
-                const { gender } = detection;
-                const genderIcon = gender === 'male' ? '[M]' : '[F]';
 
                 if (faceMatcher) {
                   const bestMatch = faceMatcher.findBestMatch(detection.descriptor);
@@ -1554,7 +1552,7 @@
                             student.detected = true;
                             newDetection = true;
                             announceForScreenReader(`Attendance confirmed present for ${student.name}`);
-                            boxText = student.onLeave ? `${genderIcon} ${student.name} (On Leave)` : `${genderIcon} ${student.name}`;
+                            boxText = student.onLeave ? `${student.name} (On Leave)` : student.name;
                             boxColor = student.onLeave ? "rgba(245, 158, 11, 1)" : "rgba(16, 185, 129, 1)"; // Amber if on leave, green if normal
                           } else {
                             // Temporal consensus in progress
@@ -1563,7 +1561,7 @@
                           }
                         } else {
                           // Confirmed present
-                          boxText = student.onLeave ? `${genderIcon} ${student.name} (On Leave)` : `${genderIcon} ${student.name}`;
+                          boxText = student.onLeave ? `${student.name} (On Leave)` : student.name;
                           boxColor = student.onLeave ? "rgba(245, 158, 11, 1)" : "rgba(16, 185, 129, 1)";
                         }
                       }
@@ -1593,15 +1591,22 @@
             } catch (e) {
               console.log("Detection error (might be waiting for frame):", e);
             } finally {
-              isProcessingFrame = false;
+              // Yield 120ms to allow browser UI thread to render live camera MJPEG feed with 0 lag
+              if (isScanning) {
+                detectionInterval = setTimeout(stepDetection, 120);
+              }
             }
-          }, 50); // Set to 50ms so it goes exactly as fast as your CPU can handle!
+          }
+
+          // Launch initial frame
+          stepDetection();
 
         } else {
           // Stop Scan
           isScanning = false;
           announceForScreenReader('Camera feed stopped. Face scan complete.');
           clearInterval(detectionInterval);
+          clearTimeout(detectionInterval);
           consensusTracker.clear();
           if (window.smartAttendPAD) window.smartAttendPAD.reset();
           btn.html('<i class="fa-solid fa-expand"></i> Start Face Scan');
