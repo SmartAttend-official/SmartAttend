@@ -2,6 +2,8 @@ import os
 import sys
 import json
 import urllib.request
+import threading
+import time
 
 # ── Fix for Windows Python 3.12+ ──────────────────────────────
 try:
@@ -82,8 +84,46 @@ def load_encoding_from_server(server_url):
         return None
 
 
+class FreshFrameStream:
+    """Threaded camera reader that discards stale buffered frames so video stream has zero lag."""
+    def __init__(self, src):
+        self.cap = cv2.VideoCapture(src)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self.ret = False
+        self.frame = None
+        self.running = self.cap.isOpened()
+        self.lock = threading.Lock()
+        if self.running:
+            self.ret, self.frame = self.cap.read()
+            self.thread = threading.Thread(target=self._update, daemon=True)
+            self.thread.start()
+
+    def _update(self):
+        while self.running:
+            ret, frame = self.cap.read()
+            if ret:
+                with self.lock:
+                    self.ret = ret
+                    self.frame = frame
+            else:
+                time.sleep(0.01)
+
+    def isOpened(self):
+        return self.cap.isOpened()
+
+    def read(self):
+        with self.lock:
+            if not self.ret or self.frame is None:
+                return False, None
+            return True, self.frame.copy()
+
+    def release(self):
+        self.running = False
+        self.cap.release()
+
+
 def run_live_test(known_encoding):
-    """Open IP Webcam stream and do real-time face recognition."""
+    """Open IP Webcam stream and do real-time face recognition with zero buffer lag."""
     print("\n" + "═" * 55)
     print("   🎥  SmartAttend — Live Face Recognition Test")
     print("═" * 55)
@@ -92,7 +132,7 @@ def run_live_test(known_encoding):
     print(f"   Press Q to quit")
     print("═" * 55 + "\n")
 
-    cap = cv2.VideoCapture(IP_WEBCAM_URL)
+    cap = FreshFrameStream(IP_WEBCAM_URL)
 
     if not cap.isOpened():
         print("❌ Could not connect to IP Webcam.")
