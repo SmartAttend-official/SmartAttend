@@ -70,7 +70,7 @@ document.getElementById('studentLoginForm').addEventListener('submit', async fun
 
 			setTimeout(() => {
 				window.location.replace('student_dashboard.html');
-			}, 2000);
+			}, 150);
 		} else {
 			// Invalid credentials
 			errorDiv.innerText = 'Invalid Email or Enrollment Number.';

@@ -1802,6 +1802,38 @@
 
         queue.push({ payload: payload, timestamp: timestamp, signature: signature });
         localStorage.setItem('smartattend_offline_queue', JSON.stringify(queue));
+
+        // Also persist to IndexedDB and register Service Worker Background Sync
+        // so queued attendance auto-uploads even if the tab is closed before Wi-Fi returns
+        try {
+          const token = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
+          const idbReq = indexedDB.open('smartattend-offline-db', 1);
+          idbReq.onupgradeneeded = (ev) => {
+            const db = ev.target.result;
+            if (!db.objectStoreNames.contains('syncQueue')) {
+              db.createObjectStore('syncQueue', { keyPath: 'id', autoIncrement: true });
+            }
+          };
+          idbReq.onsuccess = (ev) => {
+            const db = ev.target.result;
+            const tx = db.transaction('syncQueue', 'readwrite');
+            tx.objectStore('syncQueue').add({
+              url: window.SMART_ATTEND_CONFIG.SCRIPT_URL,
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+              },
+              payload: payload,
+              timestamp: timestamp
+            });
+          };
+          if ('serviceWorker' in navigator && 'SyncManager' in window) {
+            navigator.serviceWorker.ready
+              .then((reg) => reg.sync.register('smartattend-sync-queue'))
+              .catch(() => {});
+          }
+        } catch (_) {}
+
         showGlobalAlert('⚠️ Wi-Fi Disconnected! Attendance signed and saved safely to device memory. It will auto-sync when connection is restored. 💾');
       } finally {
         btn.innerHTML = originalText;
@@ -2312,6 +2344,12 @@
       }
 
       appendMessage(response, 'ai');
+    }
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      });
     }
   </script>
 </body>
