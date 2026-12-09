@@ -7,31 +7,9 @@
   <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
   <title>Start Attendance - SmartAttend</title>
   <script src="../backend/config.js"></script>
+  <script src="../backend/profAuth.js"></script>
   <script>
-    if (sessionStorage.getItem('isAuthenticated') !== 'true') {
-      window.location.replace('Login.html');
-    } else {
-      const userEmail = sessionStorage.getItem('userEmail');
-      const localToken = sessionStorage.getItem('sessionToken');
-      const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
-      if (SCRIPT_URL) {
-        fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
-          .then(res => res.json())
-          .then(data => {
-            if (data && data.length > 0) {
-              if (data[0].SessionToken && data[0].SessionToken !== localToken) {
-                alert("Session expired: You logged in from another device.");
-                logoutUser();
-              }
-            }
-          })
-          .catch(err => console.error("Session verification failed", err));
-      }
-    }
-    function logoutUser() {
-      sessionStorage.clear();
-      window.location.replace('Login.html');
-    }
+    window.SmartAttendProfAuth.requireAuth();
     function toggleProfile() {
       const dropdown = document.getElementById('profileDropdown');
       if (dropdown) dropdown.classList.toggle('show');

@@ -8,67 +8,26 @@
   <title>SmartAttend Dashboard</title>
   <script src="../backend/config.js"></script>
   <script src="../backend/offlineQueue.js"></script>
+  <script src="../backend/profAuth.js"></script>
   <script>
     // MED-8 NOTE: isAuthenticated is a UX-only redirect guard — it is NOT a security control.
     // Real security is enforced by JWT validation on every backend API call.
-    const hasAuth = sessionStorage.getItem('isAuthenticated') === 'true' || localStorage.getItem('isAuthenticated') === 'true';
-    if (!hasAuth) {
-      window.location.replace('Login.html');
-    } else {
-      // Synchronize tokens across sessionStorage and localStorage
-      const activeTok = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token') || sessionStorage.getItem('token') || localStorage.getItem('token');
-      if (activeTok) {
-        sessionStorage.setItem('smartattend_token', activeTok);
-        localStorage.setItem('smartattend_token', activeTok);
-        sessionStorage.setItem('isAuthenticated', 'true');
-        localStorage.setItem('isAuthenticated', 'true');
+    window.SmartAttendProfAuth.requireAuth({
+      onValidProfessor: (prof) => {
+        // Save real name from sheet into sessionStorage (double-space column names)
+        const fn = prof['Professor  first_name'] || prof['Professor first_name'] || '';
+        const ln = prof['Professor  last_name'] || prof['Professor last_name'] || '';
+        const fullName = (fn + ' ' + ln).trim();
+        if (fullName) {
+          sessionStorage.setItem('userName', fullName);
+          localStorage.setItem('userName', fullName);
+          const topbarName = document.getElementById('topbarName');
+          if (topbarName) topbarName.innerText = fullName;
+          const topbarAvatar = document.getElementById('topbarAvatar');
+          if (topbarAvatar) topbarAvatar.innerText = fullName.charAt(0).toUpperCase();
+        }
       }
-
-      const userEmail = sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail');
-      const localToken = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
-      const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
-      if (userEmail && localToken) {
-        fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
-          .then(res => res.json())
-          .then(async data => {
-            if (data && data.length > 0) {
-              if (data[0].SessionToken && data[0].SessionToken !== localToken) {
-                // Flush any pending offline attendance from this device BEFORE closing the stale session
-                if (window.SmartAttendOfflineQueue) {
-                  await window.SmartAttendOfflineQueue.syncAll({ silent: true }).catch(() => {});
-                }
-                alert("Session expired: You logged in from another device.");
-                logoutUser();
-              } else {
-                // Save real name from sheet into sessionStorage (double-space column names)
-                const fn = data[0]['Professor  first_name'] || data[0]['Professor first_name'] || '';
-                const ln = data[0]['Professor  last_name'] || data[0]['Professor last_name'] || '';
-                const fullName = (fn + ' ' + ln).trim();
-                if (fullName) {
-                  sessionStorage.setItem('userName', fullName);
-                  localStorage.setItem('userName', fullName);
-                  // Update topbar greeting if already rendered
-                  const topbarName = document.getElementById('topbarName');
-                  if (topbarName) topbarName.innerText = fullName;
-                  const topbarAvatar = document.getElementById('topbarAvatar');
-                  if (topbarAvatar) topbarAvatar.innerText = fullName.charAt(0).toUpperCase();
-                }
-              }
-            }
-          })
-          .catch(err => console.error("Session verification failed", err));
-      }
-    }
-    function logoutUser() {
-      sessionStorage.clear();
-      localStorage.removeItem('smartattend_token');
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('userEmail');
-      localStorage.removeItem('sessionToken');
-      localStorage.removeItem('userName');
-      localStorage.removeItem('userId');
-      window.location.replace('Login.html');
-    }
+    });
   </script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -1873,7 +1832,7 @@
         const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
         const response = await fetch(`${SCRIPT_URL}?action=email_late_students`, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const result = await response.json();
@@ -1934,7 +1893,7 @@
         
         const response = await fetch(fetchUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const result = await response.json();
@@ -1999,7 +1958,7 @@
         const fetchUrl = `${SCRIPT_URL}?sheet=student&action=email_report`;
         const response = await fetch(fetchUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const result = await response.json();

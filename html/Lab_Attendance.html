@@ -7,32 +7,9 @@
   <title>Lab Attendance — SmartAttend</title>
   <script src="../backend/config.js"></script>
   <script src="../backend/offlineQueue.js"></script>
+  <script src="../backend/profAuth.js"></script>
   <script>
-    const hasLabAuth = sessionStorage.getItem('isAuthenticated') === 'true' || localStorage.getItem('isAuthenticated') === 'true';
-    if (!hasLabAuth) {
-      window.location.replace('Login.html');
-    } else {
-      const tok = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
-      const em = sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail');
-      if (tok) {
-        sessionStorage.setItem('smartattend_token', tok);
-        localStorage.setItem('smartattend_token', tok);
-      }
-      if (em) {
-        sessionStorage.setItem('userEmail', em);
-        localStorage.setItem('userEmail', em);
-      }
-      sessionStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('isAuthenticated', 'true');
-    }
-    function logoutUser() {
-      sessionStorage.clear();
-      localStorage.removeItem('smartattend_token');
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('userEmail');
-      localStorage.removeItem('sessionToken');
-      window.location.replace('Login.html');
-    }
+    window.SmartAttendProfAuth.requireAuth();
     function toggleProfile() {
       const dropdown = document.getElementById('profileDropdown');
       if (dropdown) dropdown.classList.toggle('show');
@@ -1260,7 +1237,7 @@
       try {
         const response = await fetch(`${SCRIPT_URL}?action=email_students`, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const result = await response.json();
@@ -1332,7 +1309,7 @@
       try {
         const response = await fetch(`${SCRIPT_URL}?action=email_late_students`, {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         const result = await response.json();

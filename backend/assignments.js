@@ -501,7 +501,13 @@ document.addEventListener('click', function (event) {
 });
 
 function logoutUser() {
+    if (window.SmartAttendProfAuth) {
+        window.SmartAttendProfAuth.logout();
+        return;
+    }
     sessionStorage.clear();
+    ['smartattend_token', 'token', 'isAuthenticated', 'userEmail', 'sessionToken', 'userName', 'userId', 'smartattend_offline_key']
+        .forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
     window.location.replace('Login.html');
 }
 

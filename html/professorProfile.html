@@ -7,10 +7,9 @@
     <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
     <title>Professor Profile - SmartAttend</title>
     <script src="../backend/config.js"></script>
+    <script src="../backend/profAuth.js"></script>
     <script>
-        if (sessionStorage.getItem('isAuthenticated') !== 'true') {
-            window.location.replace('Login.html');
-        } else {
+        if (window.SmartAttendProfAuth.requireAuth({ verifySession: false })) {
             const userEmail = sessionStorage.getItem('userEmail');
             const localToken = sessionStorage.getItem('sessionToken');
             const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
@@ -77,6 +76,7 @@
 
                             // Cache the fresh name
                             sessionStorage.setItem('userName', name);
+                            localStorage.setItem('userName', name);
 
                             // Load 2FA state from DB
                             const toggle2fa = document.getElementById('twoFaToggle');
@@ -93,10 +93,6 @@
                     }
                 })
                 .catch(err => console.error("Fresh fetch failed", err));
-        }
-        function logoutUser() {
-            sessionStorage.clear();
-            window.location.replace('Login.html');
         }
         function toggleProfile() {
             const dropdown = document.getElementById('profileDropdown');

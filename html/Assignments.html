@@ -7,10 +7,9 @@
     <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
     <title>Manage Assignments - SmartAttend</title>
     <script src="../backend/config.js"></script>
+    <script src="../backend/profAuth.js"></script>
     <script>
-        if (sessionStorage.getItem('isAuthenticated') !== 'true') {
-            window.location.replace('Login.html');
-        }
+        window.SmartAttendProfAuth.requireAuth();
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">

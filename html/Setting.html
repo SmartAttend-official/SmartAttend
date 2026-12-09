@@ -7,55 +7,10 @@
   <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
   <title>Settings - SmartAttend</title>
   <script src="../backend/config.js"></script>
-  <script src="../backend/config.js"></script>
   <script src="../backend/offlineQueue.js"></script>
+  <script src="../backend/profAuth.js"></script>
   <script>
-    const hasSettingAuth = sessionStorage.getItem('isAuthenticated') === 'true' || localStorage.getItem('isAuthenticated') === 'true';
-    if (!hasSettingAuth) {
-      window.location.replace('Login.html');
-    } else {
-      const tok = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
-      const userEmail = sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail');
-      const localToken = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
-      if (tok) {
-        sessionStorage.setItem('smartattend_token', tok);
-        localStorage.setItem('smartattend_token', tok);
-      }
-      if (userEmail) {
-        sessionStorage.setItem('userEmail', userEmail);
-        localStorage.setItem('userEmail', userEmail);
-      }
-      sessionStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('isAuthenticated', 'true');
-
-      if (userEmail && localToken) {
-        const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
-        fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
-          .then(res => res.json())
-          .then(async data => {
-            if (data && data.length > 0) {
-              if (data[0].SessionToken && data[0].SessionToken !== localToken) {
-                if (window.SmartAttendOfflineQueue) {
-                  await window.SmartAttendOfflineQueue.syncAll({ silent: true }).catch(() => {});
-                }
-                alert("Session expired: You logged in from another device.");
-                logoutUser();
-              }
-            }
-          })
-          .catch(err => console.error("Session verification failed", err));
-      }
-    }
-    function logoutUser() {
-      sessionStorage.clear();
-      localStorage.removeItem('smartattend_token');
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('userEmail');
-      localStorage.removeItem('sessionToken');
-      localStorage.removeItem('userName');
-      localStorage.removeItem('userId');
-      window.location.replace('Login.html');
-    }
+    window.SmartAttendProfAuth.requireAuth();
     function toggleProfile() {
       const dropdown = document.getElementById('profileDropdown');
       if (dropdown) dropdown.classList.toggle('show');

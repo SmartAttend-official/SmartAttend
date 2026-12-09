@@ -23,6 +23,7 @@ except ImportError:
 try:
     import face_recognition
     import numpy as np
+    from auth_helper import get_auth_headers
 except ImportError as e:
     print(f"Error: Required libraries not found. {e}")
     sys.exit(1)
@@ -37,8 +38,9 @@ def upload_to_server(student_id, encoding_array):
         "id": student_id,
         "encoding": encoding_array.tolist()
     }
-    req = urllib.request.Request(SERVER_URL, json.dumps(data).encode('utf-8'), {'Content-Type': 'application/json'})
     try:
+        headers = get_auth_headers(SERVER_URL)
+        req = urllib.request.Request(SERVER_URL, json.dumps(data).encode('utf-8'), headers)
         response = urllib.request.urlopen(req, timeout=15)
         result = json.loads(response.read().decode())
         if result.get("status") == "success":

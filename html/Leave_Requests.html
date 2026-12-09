@@ -6,38 +6,17 @@
   <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
   <title>Leave Requests - SmartAttend</title>
   <script src="../backend/config.js"></script>
+  <script src="../backend/profAuth.js"></script>
   <script>
-    if (sessionStorage.getItem('isAuthenticated') !== 'true') {
-      window.location.replace('Login.html');
-    } else {
-      const userEmail = sessionStorage.getItem('userEmail');
-      const localToken = sessionStorage.getItem('sessionToken');
-      const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
-      if (userEmail && localToken) {
-        fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
-          .then(res => res.json())
-          .then(data => {
-            if (data && data.length > 0) {
-              if (data[0].SessionToken && data[0].SessionToken !== localToken) {
-                alert("Session expired: You logged in from another device.");
-                logoutUser();
-              } else {
-                const fn = data[0]['Professor  first_name'] || data[0]['Professor first_name'] || '';
-                const ln = data[0]['Professor  last_name'] || data[0]['Professor last_name'] || '';
-                const fullName = (fn + ' ' + ln).trim() || sessionStorage.getItem('userName') || 'Professor';
-
-                if (document.getElementById('topbarName')) document.getElementById('topbarName').innerText = fullName;
-                if (document.getElementById('topbarAvatar')) document.getElementById('topbarAvatar').innerText = fullName.charAt(0).toUpperCase();
-              }
-            }
-          })
-          .catch(err => console.error("Session verification failed", err));
+    window.SmartAttendProfAuth.requireAuth({
+      onValidProfessor: (prof) => {
+        const fn = prof['Professor  first_name'] || prof['Professor first_name'] || '';
+        const ln = prof['Professor  last_name'] || prof['Professor last_name'] || '';
+        const fullName = (fn + ' ' + ln).trim() || sessionStorage.getItem('userName') || 'Professor';
+        if (document.getElementById('topbarName')) document.getElementById('topbarName').innerText = fullName;
+        if (document.getElementById('topbarAvatar')) document.getElementById('topbarAvatar').innerText = fullName.charAt(0).toUpperCase();
       }
-    }
-    function logoutUser() {
-      sessionStorage.clear();
-      window.location.replace('Login.html');
-    }
+    });
     function toggleProfile() {
       const dropdown = document.getElementById('profileDropdown');
       if (dropdown) dropdown.classList.toggle('show');

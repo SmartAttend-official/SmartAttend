@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smartattend-core-v4';
+const CACHE_NAME = 'smartattend-core-v5';
 const OFFLINE_DB_NAME = 'smartattend-offline-db';
 const OFFLINE_DB_VERSION = 2;
 const OFFLINE_STORE_NAME = 'syncQueue';
@@ -15,6 +15,7 @@ const ASSETS = [
   'Setting.html',
   '../backend/config.js',
   '../backend/offlineQueue.js',
+  '../backend/profAuth.js',
   '../images/bg1.1.png'
 ];
 

@@ -5,6 +5,8 @@ import urllib.request
 import threading
 import time
 
+from auth_helper import get_auth_headers
+
 # ── Fix for Windows Python 3.12+ ──────────────────────────────
 try:
     import pkg_resources  # type: ignore
@@ -70,7 +72,9 @@ def load_encoding_from_server(server_url):
     try:
         url = f"{server_url}?action=get_encoding&id={STUDENT_ID}"
         print(f"🌐 Fetching encoding from Supabase Server...")
-        req = urllib.request.urlopen(url, timeout=10)
+        headers = get_auth_headers(server_url)
+        http_req = urllib.request.Request(url, headers=headers)
+        req = urllib.request.urlopen(http_req, timeout=10)
         data = json.loads(req.read().decode())
         if data.get("status") == "success" and data.get("encoding"):
             encoding = np.array(data["encoding"])
