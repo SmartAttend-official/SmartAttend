@@ -239,6 +239,73 @@ async function runPhase7Tests() {
     typeof hydrateLockedAccountsFromDb === 'function'
   );
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // 6. Cross-Laptop Portable Offline Signing Key & Cloud Settings RBAC
+  // ─────────────────────────────────────────────────────────────────────────
+  console.log('\n6. Cross-Laptop Portable Offline Key & Settings RBAC');
+
+  const unauthKeyRes = await request(app)
+    .post('/')
+    .send({ action: 'get_offline_key' });
+  report('Unauthenticated get_offline_key rejected with 401', unauthKeyRes.status === 401);
+
+  const profKeyRes = await request(app)
+    .post('/')
+    .set('Authorization', `Bearer ${testProfToken}`)
+    .send({ action: 'get_offline_key' });
+  const profOfflineKey = profKeyRes.body?.offlineKey || '';
+  report('Professor get_offline_key returns a 64-char hex signing key',
+    profKeyRes.status === 200 && profKeyRes.body.status === 'success' && /^[a-f0-9]{64}$/.test(profOfflineKey)
+  );
+
+  // Sign offline payload on Laptop A using offlineKey, then sync after re-login on Laptop B with a DIFFERENT JWT
+  const laptopAPayload = {
+    classInfo: { subject: 'Operating Systems', date: '2026-12-09', professorEmail: 'prof@smartattend.edu' },
+    students: [{ id: 'STU001', status: 'Present' }]
+  };
+  const laptopATimestamp = new Date().toISOString();
+  const laptopASig = attendanceController.signOfflinePayload(laptopAPayload, laptopATimestamp, profOfflineKey);
+  laptopAPayload._offlineMeta = {
+    timestamp: laptopATimestamp,
+    signature: laptopASig,
+    signer: 'prof@smartattend.edu'
+  };
+
+  const secondLoginProfToken = jwt.sign(
+    { id: 'PROF001', email: 'prof@smartattend.edu', role: 'professor' },
+    process.env.JWT_SECRET,
+    { expiresIn: '1h' }
+  );
+
+  const crossLaptopSyncRes = await request(app)
+    .post('/')
+    .set('Authorization', `Bearer ${secondLoginProfToken}`)
+    .send({ action: 'sync_offline_attendance', sessions: [laptopAPayload] });
+  report('Offline payload signed with offlineKey verifies cleanly even under a brand-new JWT session',
+    crossLaptopSyncRes.status === 200 && crossLaptopSyncRes.body.status === 'success' && crossLaptopSyncRes.body.synced === 1
+  );
+
+  // Student role must be blocked from faculty offline key and cloud settings endpoints
+  const studentToken = jwt.sign(
+    { id: 'STU001', email: 'student@smartattend.edu', role: 'student' },
+    process.env.JWT_SECRET,
+    { expiresIn: '1h' }
+  );
+  const studentKeyRes = await request(app)
+    .post('/')
+    .set('Authorization', `Bearer ${studentToken}`)
+    .send({ action: 'get_offline_key' });
+  report('Student role attempting get_offline_key is blocked with 403 Forbidden',
+    studentKeyRes.status === 403
+  );
+
+  const studentSettingsRes = await request(app)
+    .get('/?sheet=professor_settings')
+    .set('Authorization', `Bearer ${studentToken}`);
+  report('Student role attempting GET professor_settings is blocked with 403 Forbidden',
+    studentSettingsRes.status === 403
+  );
+
   console.log(`\n============================================================`);
   console.log(`Phase 7 Reliability Tests: ${passed} passed, ${failed} failed`);
   if (failed > 0) {

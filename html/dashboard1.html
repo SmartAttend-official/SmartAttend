@@ -7,6 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
   <title>SmartAttend Dashboard</title>
   <script src="../backend/config.js"></script>
+  <script src="../backend/offlineQueue.js"></script>
   <script>
     // MED-8 NOTE: isAuthenticated is a UX-only redirect guard — it is NOT a security control.
     // Real security is enforced by JWT validation on every backend API call.
@@ -29,9 +30,13 @@
       if (userEmail && localToken) {
         fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
           .then(res => res.json())
-          .then(data => {
+          .then(async data => {
             if (data && data.length > 0) {
               if (data[0].SessionToken && data[0].SessionToken !== localToken) {
+                // Flush any pending offline attendance from this device BEFORE closing the stale session
+                if (window.SmartAttendOfflineQueue) {
+                  await window.SmartAttendOfflineQueue.syncAll({ silent: true }).catch(() => {});
+                }
                 alert("Session expired: You logged in from another device.");
                 logoutUser();
               } else {
@@ -1122,6 +1127,33 @@
       }
       updateCameraBadge();
 
+      // Hydrate portable offline key and cloud professor settings so switching laptops preserves everything
+      if (window.SmartAttendOfflineQueue) {
+        window.SmartAttendOfflineQueue.ensureOfflineKey().catch(() => {});
+      }
+      (async function hydrateCloudProfessorSettings() {
+        try {
+          const url = window.SMART_ATTEND_CONFIG && window.SMART_ATTEND_CONFIG.SCRIPT_URL;
+          if (!url || !navigator.onLine) return;
+          const resp = await fetch(`${url}?sheet=professor_settings`);
+          if (!resp.ok) return;
+          const json = await resp.json();
+          if (json && json.status === 'success' && json.settings) {
+            const s = json.settings;
+            if (s.ipCameraUrl) {
+              localStorage.setItem('ipCameraUrl', s.ipCameraUrl);
+              updateCameraBadge();
+            }
+            if (typeof s.emailEnabled === 'boolean') {
+              localStorage.setItem('emailEnabled', String(s.emailEnabled));
+            }
+            if (typeof s.smsEnabled === 'boolean') {
+              localStorage.setItem('smsEnabled', String(s.smsEnabled));
+            }
+          }
+        } catch (_) {}
+      })();
+
       // Live update badge if URL is saved from Settings page (same browser, another tab)
       window.addEventListener('storage', function (e) {
         if (e.key === 'ipCameraUrl') updateCameraBadge();
@@ -1771,69 +1803,9 @@
         }
       } catch (e) {
         console.error("Network error while saving attendance:", e);
-        // Save to offline queue with cryptographic signature (Phase 7 tamper barrier)
-        let queue = [];
-        try { queue = JSON.parse(localStorage.getItem('smartattend_offline_queue') || '[]'); } catch(err){}
-        const MAX_Q_AGE_MS = 24 * 60 * 60 * 1000;
-        const nowMs = Date.now();
-        const timestamp = new Date().toISOString();
-        queue = queue.filter(item => item.timestamp && (nowMs - new Date(item.timestamp).getTime()) < MAX_Q_AGE_MS);
-        
-        // Cryptographic signature over offline payload using session credentials
-        const rawToken = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token') || 'smartattend_default_offline_key';
-        let signature = '';
-        try {
-          const enc = new TextEncoder();
-          const cleanPayload = { ...payload };
-          delete cleanPayload._offlineMeta;
-          const dataToSign = JSON.stringify(cleanPayload) + '|' + timestamp;
-          const keyData = await crypto.subtle.importKey('raw', enc.encode(rawToken), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-          const sigBuf = await crypto.subtle.sign('HMAC', keyData, enc.encode(dataToSign));
-          signature = Array.from(new Uint8Array(sigBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-        } catch(sigErr) {
-          signature = 'sig_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
+        if (window.SmartAttendOfflineQueue) {
+          await window.SmartAttendOfflineQueue.enqueue(payload);
         }
-
-        payload._offlineMeta = {
-          timestamp: timestamp,
-          signature: signature,
-          signer: sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail')
-        };
-
-        queue.push({ payload: payload, timestamp: timestamp, signature: signature });
-        localStorage.setItem('smartattend_offline_queue', JSON.stringify(queue));
-
-        // Also persist to IndexedDB and register Service Worker Background Sync
-        // so queued attendance auto-uploads even if the tab is closed before Wi-Fi returns
-        try {
-          const token = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
-          const idbReq = indexedDB.open('smartattend-offline-db', 1);
-          idbReq.onupgradeneeded = (ev) => {
-            const db = ev.target.result;
-            if (!db.objectStoreNames.contains('syncQueue')) {
-              db.createObjectStore('syncQueue', { keyPath: 'id', autoIncrement: true });
-            }
-          };
-          idbReq.onsuccess = (ev) => {
-            const db = ev.target.result;
-            const tx = db.transaction('syncQueue', 'readwrite');
-            tx.objectStore('syncQueue').add({
-              url: window.SMART_ATTEND_CONFIG.SCRIPT_URL,
-              headers: {
-                'Content-Type': 'application/json',
-                ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-              },
-              payload: payload,
-              timestamp: timestamp
-            });
-          };
-          if ('serviceWorker' in navigator && 'SyncManager' in window) {
-            navigator.serviceWorker.ready
-              .then((reg) => reg.sync.register('smartattend-sync-queue'))
-              .catch(() => {});
-          }
-        } catch (_) {}
-
         showGlobalAlert('⚠️ Wi-Fi Disconnected! Attendance signed and saved safely to device memory. It will auto-sync when connection is restored. 💾');
       } finally {
         btn.innerHTML = originalText;
@@ -1842,53 +1814,8 @@
     }
 
     async function syncOfflineQueue() {
-      let queue = [];
-      try { queue = JSON.parse(localStorage.getItem('smartattend_offline_queue') || '[]'); } catch(e) { return; }
-      if (!queue.length) return;
-
-      // LOW-2: Discard stale entries older than 24 hours — prevents indefinite accumulation
-      const MAX_QUEUE_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
-      const now = Date.now();
-      const freshQueue = queue.filter(item => {
-        if (!item.timestamp) return false;
-        return (now - new Date(item.timestamp).getTime()) < MAX_QUEUE_AGE_MS;
-      });
-      if (freshQueue.length < queue.length) {
-        console.log(`[OfflineQueue] Discarded ${queue.length - freshQueue.length} stale queued item(s) older than 24h.`);
-      }
-      queue = freshQueue;
-      if (!queue.length) {
-        localStorage.setItem('smartattend_offline_queue', '[]');
-        return;
-      }
-
-      const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
-      const remainingQueue = [];
-
-      for (const item of queue) {
-        try {
-          if (item.payload && !item.payload._offlineMeta) {
-            item.payload._offlineMeta = { timestamp: item.timestamp, signature: item.signature };
-          }
-          const token = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
-          const res = await fetch(SCRIPT_URL, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-            },
-            body: JSON.stringify(item.payload)
-          });
-          const data = await res.json();
-          if (data.status !== 'success' && !data.duplicate) remainingQueue.push(item);
-        } catch(err) {
-          remainingQueue.push(item);
-        }
-      }
-
-      localStorage.setItem('smartattend_offline_queue', JSON.stringify(remainingQueue));
-      if (queue.length > remainingQueue.length && window.showGlobalAlert) {
-        showGlobalAlert(`Synced ${queue.length - remainingQueue.length} offline attendance session(s) to server! ✅`);
+      if (window.SmartAttendOfflineQueue) {
+        await window.SmartAttendOfflineQueue.syncAll();
       }
     }
 

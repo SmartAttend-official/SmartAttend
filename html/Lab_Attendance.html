@@ -6,12 +6,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Lab Attendance — SmartAttend</title>
   <script src="../backend/config.js"></script>
+  <script src="../backend/offlineQueue.js"></script>
   <script>
-    if (sessionStorage.getItem('isAuthenticated') !== 'true') {
+    const hasLabAuth = sessionStorage.getItem('isAuthenticated') === 'true' || localStorage.getItem('isAuthenticated') === 'true';
+    if (!hasLabAuth) {
       window.location.replace('Login.html');
+    } else {
+      const tok = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
+      const em = sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail');
+      if (tok) {
+        sessionStorage.setItem('smartattend_token', tok);
+        localStorage.setItem('smartattend_token', tok);
+      }
+      if (em) {
+        sessionStorage.setItem('userEmail', em);
+        localStorage.setItem('userEmail', em);
+      }
+      sessionStorage.setItem('isAuthenticated', 'true');
+      localStorage.setItem('isAuthenticated', 'true');
     }
     function logoutUser() {
       sessionStorage.clear();
+      localStorage.removeItem('smartattend_token');
+      localStorage.removeItem('isAuthenticated');
+      localStorage.removeItem('userEmail');
+      localStorage.removeItem('sessionToken');
       window.location.replace('Login.html');
     }
     function toggleProfile() {
@@ -1134,7 +1153,7 @@
         const payload = {
             sheet: 'student',
             action: 'save_session',
-            professorEmail: sessionStorage.getItem('userEmail'),
+            professorEmail: sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail'),
             classInfo: {
                 subject: labSubjectName,
                 dept: deptName,
@@ -1188,15 +1207,10 @@
             }
         } catch(e) {
             console.error("Network error while saving lab session:", e);
-            let queue = [];
-            try { queue = JSON.parse(localStorage.getItem('smartattend_offline_queue') || '[]'); } catch(err){}
-            // LOW-2: Purge stale entries (older than 24h) before adding new ones
-            const MAX_QUEUE_AGE_MS = 24 * 60 * 60 * 1000;
-            const now = Date.now();
-            queue = queue.filter(item => item.timestamp && (now - new Date(item.timestamp).getTime()) < MAX_QUEUE_AGE_MS);
-            queue.push({ payload: payload, timestamp: new Date().toISOString() });
-            localStorage.setItem('smartattend_offline_queue', JSON.stringify(queue));
-            showAlert('⚠️ Wi-Fi Disconnected! Lab Attendance saved locally to device memory. Will auto-sync when restored. 💾');
+            if (window.SmartAttendOfflineQueue) {
+                await window.SmartAttendOfflineQueue.enqueue(payload);
+            }
+            showAlert('⚠️ Wi-Fi Disconnected! Lab Attendance signed and saved safely to device memory. Will auto-sync when restored. 💾');
         } finally {
             btn.innerHTML = originalText;
             btn.disabled = false;
@@ -1336,6 +1350,24 @@
         btn.disabled = false;
       }
     }
+    async function syncLabOfflineQueue() {
+      if (window.SmartAttendOfflineQueue) {
+        const res = await window.SmartAttendOfflineQueue.syncAll({ silent: true });
+        if (res && res.synced > 0) {
+          showAlert(`Synced ${res.synced} pending offline attendance session(s) to server! ✅`);
+        }
+      }
+    }
+    window.addEventListener('online', syncLabOfflineQueue);
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.SmartAttendOfflineQueue) {
+        window.SmartAttendOfflineQueue.ensureOfflineKey().catch(() => {});
+        syncLabOfflineQueue();
+      }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      }
+    });
   </script>
 </body>
 </html>

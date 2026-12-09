@@ -613,6 +613,104 @@ async function logActivity(action, details) {
   }
 }
 
+/**
+ * Derive a deterministic, portable offline HMAC signing key bound to a professor's identity.
+ * Unlike ephemeral session JWTs, this survives device switches and re-logins while remaining unforgeable.
+ */
+function deriveProfessorOfflineKey(email) {
+  const clean = (email || '').toString().trim().toLowerCase();
+  if (!clean) return '';
+  return crypto.createHmac('sha256', JWT_SECRET).update(`offline_key:${clean}`).digest('hex');
+}
+
+/**
+ * Retrieve persisted cloud settings for a professor (tries ProfessorSettings table, falls back to AuditLogs).
+ */
+async function loadProfessorSettings(email) {
+  const cleanEmail = (email || '').toString().trim().toLowerCase();
+  const defaults = { ipCameraUrl: '', emailEnabled: false, smsEnabled: false };
+  if (!cleanEmail) return defaults;
+
+  try {
+    const { data, error } = await supabase
+      .from('ProfessorSettings')
+      .select('IpCameraUrl, EmailEnabled, SmsEnabled')
+      .ilike('Email', cleanEmail)
+      .limit(1);
+
+    if (!error && data && data.length > 0) {
+      return {
+        ipCameraUrl: data[0].IpCameraUrl || '',
+        emailEnabled: data[0].EmailEnabled === true,
+        smsEnabled: data[0].SmsEnabled === true
+      };
+    }
+  } catch (_) {}
+
+  try {
+    const { data: logs, error: logErr } = await supabase
+      .from('AuditLogs')
+      .select('Details')
+      .eq('Type', 'PROF_SETTINGS')
+      .order('id', { ascending: false })
+      .limit(100);
+
+    if (!logErr && Array.isArray(logs)) {
+      for (const row of logs) {
+        try {
+          const parsed = JSON.parse(row.Details || '{}');
+          if ((parsed.email || '').toLowerCase() === cleanEmail) {
+            return {
+              ipCameraUrl: parsed.ipCameraUrl || '',
+              emailEnabled: parsed.emailEnabled === true,
+              smsEnabled: parsed.smsEnabled === true
+            };
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  return defaults;
+}
+
+/**
+ * Persist professor preferences (IP camera URL & alert toggles) to Supabase so settings follow across laptops.
+ */
+async function saveProfessorSettings(email, settings) {
+  const cleanEmail = (email || '').toString().trim().toLowerCase();
+  if (!cleanEmail) throw new Error('Professor email is required.');
+
+  const normalized = {
+    ipCameraUrl: typeof settings.ipCameraUrl === 'string' ? settings.ipCameraUrl.trim() : '',
+    emailEnabled: settings.emailEnabled === true || settings.emailEnabled === 'true',
+    smsEnabled: settings.smsEnabled === true || settings.smsEnabled === 'true'
+  };
+
+  try {
+    const { error } = await supabase
+      .from('ProfessorSettings')
+      .upsert([{
+        Email: cleanEmail,
+        IpCameraUrl: normalized.ipCameraUrl,
+        EmailEnabled: normalized.emailEnabled,
+        SmsEnabled: normalized.smsEnabled,
+        UpdatedAt: new Date().toISOString()
+      }], { onConflict: 'Email' });
+
+    if (!error) return normalized;
+  } catch (_) {}
+
+  const { error: logErr } = await supabase.from('AuditLogs').insert([{
+    Timestamp: new Date().toISOString(),
+    Type: 'PROF_SETTINGS',
+    Details: JSON.stringify({ email: cleanEmail, ...normalized })
+  }]);
+  if (logErr) throw logErr;
+
+  return normalized;
+}
+
 // =========================================================================
 // STATEFUL IN-MEMORY ANTI-BRUTE-FORCE & ATTACK MITIGATION ENGINES
 // =========================================================================
@@ -1379,6 +1477,27 @@ app.get('/', authenticateToken, async (req, res) => {
       });
     }
 
+    // ── GET PORTABLE OFFLINE SIGNING KEY (Cross-Laptop Safe) ──
+    if (action === 'get_offline_key') {
+      if (!req.user || !req.user.email) {
+        return res.status(401).json({ status: 'error', message: 'Authentication required.' });
+      }
+      return res.json({
+        status: 'success',
+        offlineKey: deriveProfessorOfflineKey(req.user.email)
+      });
+    }
+
+    // ── SAVE CLOUD PROFESSOR SETTINGS (IP Camera & Alert Preferences) ──
+    if (action === 'save_professor_settings') {
+      if (!req.user || !req.user.email) {
+        return res.status(401).json({ status: 'error', message: 'Authentication required.' });
+      }
+      const incomingSettings = (req.body && req.body.settings) || {};
+      const saved = await saveProfessorSettings(req.user.email, incomingSettings);
+      return res.json({ status: 'success', settings: saved });
+    }
+
     // ── A. TIMETABLE ACTIONS ──
     if (action === 'get_timetable') {
       const qDept = (department || dept || '').toString().trim();
@@ -1956,9 +2075,19 @@ app.get('/', authenticateToken, async (req, res) => {
       const { data, error } = await supabase
         .from('AuditLogs')
         .select('*')
+        .neq('Type', 'PROF_SETTINGS')
         .order('Timestamp', { ascending: false });
       if (error) throw error;
       return res.json(data);
+    }
+
+    if (sheet === 'professor_settings') {
+      if (!req.user || (req.user.role !== 'professor' && req.user.role !== 'admin')) {
+        return res.status(403).json({ status: 'error', message: 'Access Denied: Faculty privileges required.' });
+      }
+      const targetEmail = (req.user.role === 'admin' && req.query.email) ? req.query.email : req.user.email;
+      const settings = await loadProfessorSettings(targetEmail);
+      return res.json({ status: 'success', settings });
     }
 
     if (sheet === 'student_assignments') {
@@ -2061,6 +2190,8 @@ app.post('/', authenticateToken, async (req, res) => {
       'generate_analytic_report': ['professor', 'admin'],
       'save_encoding': ['professor', 'admin'],
       'get_encoding': ['professor', 'admin'],
+      'get_offline_key': ['professor', 'admin'],
+      'save_professor_settings': ['professor', 'admin'],
 
       // Student & Administrator Actions
       'submit_leave': ['student', 'admin'],
@@ -3479,6 +3610,7 @@ Return ONLY valid JSON:
         status: 'success',
         token,
         sessionToken,
+        offlineKey: deriveProfessorOfflineKey(cleanEmail),
         user: userClone
       });
     }
@@ -3590,6 +3722,7 @@ Return ONLY valid JSON:
         status: 'success',
         token: token2fa,
         sessionToken: sessionToken2fa,
+        offlineKey: deriveProfessorOfflineKey(cleanEmail),
         user: userClone2fa
       });
     }
@@ -3788,6 +3921,27 @@ Return ONLY valid JSON:
         status: 'success',
         twofa_enabled: adminStatus ? (adminStatus.TwoFactorEnabled === true) : false
       });
+    }
+
+    // ── GET PORTABLE OFFLINE SIGNING KEY (Cross-Laptop Safe) ──
+    if (action === 'get_offline_key') {
+      if (!req.user || !req.user.email) {
+        return res.status(401).json({ status: 'error', message: 'Authentication required.' });
+      }
+      return res.json({
+        status: 'success',
+        offlineKey: deriveProfessorOfflineKey(req.user.email)
+      });
+    }
+
+    // ── SAVE CLOUD PROFESSOR SETTINGS (IP Camera & Alert Preferences) ──
+    if (action === 'save_professor_settings') {
+      if (!req.user || !req.user.email) {
+        return res.status(401).json({ status: 'error', message: 'Authentication required.' });
+      }
+      const incomingSettings = (req.body && req.body.settings) || {};
+      const saved = await saveProfessorSettings(req.user.email, incomingSettings);
+      return res.json({ status: 'success', settings: saved });
     }
     // ── A. UPDATE DATA (With IDOR & Password Protection) ──
     if (action === 'update') {
@@ -4394,7 +4548,8 @@ Return ONLY valid JSON:
         // STRICT TRUSTED KEYS: Never use unverified client-supplied token strings from payload body
         const candidateKeys = [
           JWT_SECRET,
-          req.headers['authorization']?.replace(/^Bearer\s+/i, '')
+          req.headers['authorization']?.replace(/^Bearer\s+/i, ''),
+          req.user && req.user.email ? deriveProfessorOfflineKey(req.user.email) : null
         ].filter(Boolean);
 
         const offlineCheck = attendanceController.verifyOfflinePayload(sessionPayload, sessionPayload._offlineMeta, candidateKeys);
@@ -4450,7 +4605,8 @@ Return ONLY valid JSON:
         // STRICT TRUSTED KEYS: Never use unverified client-supplied token strings from payload body
         const candidateKeys = [
           JWT_SECRET,
-          req.headers['authorization']?.replace(/^Bearer\s+/i, '')
+          req.headers['authorization']?.replace(/^Bearer\s+/i, ''),
+          req.user && req.user.email ? deriveProfessorOfflineKey(req.user.email) : null
         ].filter(Boolean);
         const offlineCheck = attendanceController.verifyOfflinePayload(req.body, req.body._offlineMeta, candidateKeys);
         if (!offlineCheck.valid) {

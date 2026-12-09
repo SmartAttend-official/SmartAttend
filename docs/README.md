@@ -634,14 +634,19 @@ SmartAttend/
 ├── database/                              # Complete PostgreSQL Database Schemas & Migrations
 │   ├── schema.sql                         # Full idempotent DDL: 19 tables, indexes, and RLS policies
 │   ├── seed_sample_data.sql               # Synthetic demo seed data for rapid hackathon evaluation
+│   ├── migrations/                        # Numbered SQL migrations & non-destructive rollbacks
 │   └── README.md                          # Database architecture & Supabase setup guide
 ├── server/                                # Cloud API Middleware (Node.js & Express)
 │   ├── server.js                          # Core API Router, Auth, Supabase & Multimodal AI Proxy
+│   ├── controllers/                       # Extracted domain controllers (auth, attendance, leave, admin, lab, academic)
+│   ├── middleware/                        # Tenant context isolation & PII-redacted request logger
+│   ├── utils/                             # Biometric AES-256-GCM cryptography & input validators
 │   ├── attendanceWarningService.js        # Automated attendance monitoring & warning notifications
 │   ├── .env.example                       # Documented environment template (zero secrets)
 │   └── package.json                       # Backend dependencies (express, supabase-js, bcryptjs, helmet)
 ├── backend/                               # Client Controllers & Fetch Handlers
-│   ├── config.js                          # Central API resolver (auto-detects local vs production)
+│   ├── config.js                          # Central API resolver with /health pre-warming & custom URL override
+│   ├── offlineQueue.js                    # Unified IndexedDB + localStorage offline sync & portable backup
 │   ├── register.js                        # Multi-pose facial registration controller
 │   ├── admin_dashboard.js                 # Admin CRUD, Bulk CSV/Excel Importer, Diagnostics
 │   ├── admin_login.js                     # Admin 2FA authentication
@@ -649,7 +654,7 @@ SmartAttend/
 │   ├── student_dashboard.js               # Student progress ring, multi-day leave form
 │   ├── student_login.js / student_forget.js # Student authentication & OTP password reset
 │   └── history.js / record.js             # Attendance history logs & Excel ledger export
-├── html/                                  # Responsive Glassmorphism Portals
+├── html/                                  # Responsive Glassmorphism Portals & Offline Service Worker
 │   ├── admin_dashboard.html               # Admin Command Center
 │   ├── dashboard1.html                    # Professor Classroom Face-Scan Portal & Live Counter
 │   ├── register.html                      # Multi-Pose Student Face Registration Portal
@@ -658,19 +663,26 @@ SmartAttend/
 │   ├── student_dashboard.html             # Student Hub Portal
 │   ├── Assignments.html                   # Professor Assignment Broadcast Hub
 │   ├── History.html / Record.html         # University Attendance Ledgers
+│   ├── sw.js / manifest.json              # Progressive Web App (PWA) & Background Sync Service Worker
 │   └── Login.html / student_login.html    # Multi-role authentication views
 ├── images/                                # System Visuals & Biometric Template Guidance
 │   ├── 1st screen img.png                 # Main portal preview
 │   └── students/sample_student/           # Synthetic biometric test templates & documentation
+├── diagrams/                              # Interactive HTML & PDF Architecture Diagrams
+├── docs/                                  # Documentation (README, CONTRIBUTING, LICENSE)
+├── scripts/                               # Environment setup helper scripts
+├── PDF/                                   # Pitch deck & presentation documents
 ├── Student panel app idea/                # Standalone Android Client
-│   ├── SmartAttend Student.debug.v1.0.0.apk # Compiled Android Application Package
-│   └── APK_Student_Panel/                 # Standalone APK source files
+│   ├── SmartAttend_Student_Release_v1.0.0.apk # Signed Release Android APK
+│   ├── download_release_app.html          # Dedicated Release APK QR & Download Page
+│   ├── SmartAttend Student.debug.v1.0.0.apk   # Debug Android APK & legacy download_app.html
+│   └── APK_Student_Panel/                 # Standalone APK/PWA source files
 ├── python files/                          # Offline Computer Vision & Vector Generators
 │   ├── generate_encoding.py               # Batch facial vector encoder (50-record chunks)
-│   └── test_live_webcam.py                # Standalone Python OpenCV webcam verification
+│   └── test_live_webcam.py                # Threaded OpenCV webcam verification (FreshFrameStream)
+├── test/                                  # 17 Automated Test Suites (npm test)
 ├── .env.example                           # Root environment variable template
-├── package.json                           # Root lifecycle convenience scripts (npm start, dev, test)
-└── manifest.json / sw.js                  # Progressive Web App (PWA) offline service worker
+└── package.json                           # Root lifecycle convenience scripts (npm start, dev, test)
 ```
 
 ---
@@ -699,8 +711,8 @@ npm start
 ```
 
 * **Frontend Access**: Open `html/Login.html` in your browser using VS Code **Live Server** (port 5500) or run `npx serve html` from the root directory.
-* **Intelligent API Auto-Detection**: `backend/config.js` automatically routes requests to `http://localhost:3000` when loaded from `localhost` or `127.0.0.1`, and falls back to production when deployed online.
-* **Switching Backend at Runtime**: Open your browser console (`F12`) and set `localStorage.setItem('SMARTATTEND_BACKEND_URL', 'http://localhost:3000')`.
+* **Backend Endpoint Resolution**: `backend/config.js` connects to the production Render backend by default and pre-warms `/health` on page load.
+* **Switching Backend at Runtime**: Open your browser console (`F12`) and set `localStorage.setItem('smartattend_server_url', 'http://localhost:3000')`.
 
 ---
 
@@ -728,7 +740,7 @@ npm start
 
 ### 4. Frontend Configuration (Netlify / Static Web)
 1. The frontend auto-detects cloud production URL `https://smartattend-o2te.onrender.com` by default.
-2. If deploying to your own custom domain, update `SCRIPT_URL` in `backend/config.js` or set `localStorage.setItem('SMARTATTEND_BACKEND_URL', 'https://your-custom-api.onrender.com')`.
+2. If deploying to your own custom domain, update `SCRIPT_URL` in `backend/config.js` or set `localStorage.setItem('smartattend_server_url', 'https://your-custom-api.onrender.com')`.
 3. Deploy the root directory to Netlify, Vercel, or GitHub Pages.
 
 ---
@@ -771,7 +783,7 @@ npm start
 - [x] **Classroom Face-Scan Dynamic Bounding Boxes & Amber Leave Sync** (Completed)
 - [x] **Enterprise Bulk Student CSV & Excel Importer** (Completed)
 - [x] **Compiled Android Mobile Application (APK)** (Completed)
-- [ ] **Offline Attendance Queueing & Background Auto-Sync** (IndexedDB + Service Worker)
+- [x] **Offline Attendance Queueing & Background Auto-Sync** (IndexedDB + Service Worker) (Completed)
 - [ ] **Leave Duration Cap (>14 Days) with Automated HoD Approval Escalation**
 - [ ] **Multi-Tenant SaaS Architecture (`institutionId` for Multi-College Hosting)**
 - [ ] **Custom Domain DNS Mapping (`smartattend.yourcollege.edu`)**

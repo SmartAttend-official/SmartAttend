@@ -20,8 +20,30 @@ document.addEventListener('click', function (event) {
   }
 });
 
+// Sync professor preferences to Supabase Cloud so settings carry across laptops
+async function syncProfessorSettingsToCloud() {
+  try {
+    const url = window.SMART_ATTEND_CONFIG && window.SMART_ATTEND_CONFIG.SCRIPT_URL;
+    if (!url || !navigator.onLine) return;
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save_professor_settings',
+        settings: {
+          ipCameraUrl: localStorage.getItem('ipCameraUrl') || '',
+          emailEnabled: localStorage.getItem('emailEnabled') === 'true',
+          smsEnabled: localStorage.getItem('smsEnabled') === 'true'
+        }
+      })
+    });
+  } catch (err) {
+    console.warn('Cloud settings sync deferred:', err.message);
+  }
+}
+
 // Global UX Polish
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   // Auto active sidebar
   const currentUrl = window.location.pathname.split('/').pop() || 'Setting.html';
   document.querySelectorAll('.nav-links a').forEach(link => {
@@ -35,7 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Camera URL Logic
   const urlInput = document.getElementById('ipCameraUrlInput');
   const savedUrl = localStorage.getItem('ipCameraUrl');
-  if (savedUrl) {
+  if (savedUrl && urlInput) {
     urlInput.value = savedUrl;
   }
 
@@ -47,6 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (emailToggle) {
     emailToggle.addEventListener('change', (e) => {
       localStorage.setItem('emailEnabled', e.target.checked);
+      syncProfessorSettingsToCloud();
     });
   }
 
@@ -58,6 +81,90 @@ document.addEventListener('DOMContentLoaded', () => {
   if (smsToggle) {
     smsToggle.addEventListener('change', (e) => {
       localStorage.setItem('smsEnabled', e.target.checked);
+      syncProfessorSettingsToCloud();
+    });
+  }
+
+  // Hydrate settings from Supabase Cloud so new laptops receive existing settings automatically
+  try {
+    const url = window.SMART_ATTEND_CONFIG && window.SMART_ATTEND_CONFIG.SCRIPT_URL;
+    if (url && navigator.onLine) {
+      const resp = await fetch(`${url}?sheet=professor_settings`);
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json && json.status === 'success' && json.settings) {
+          const s = json.settings;
+          if (s.ipCameraUrl) {
+            localStorage.setItem('ipCameraUrl', s.ipCameraUrl);
+            if (urlInput) urlInput.value = s.ipCameraUrl;
+          }
+          if (typeof s.emailEnabled === 'boolean') {
+            localStorage.setItem('emailEnabled', String(s.emailEnabled));
+            if (emailToggle) emailToggle.checked = s.emailEnabled;
+          }
+          if (typeof s.smsEnabled === 'boolean') {
+            localStorage.setItem('smsEnabled', String(s.smsEnabled));
+            if (smsToggle) smsToggle.checked = s.smsEnabled;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  // Offline Queue Status & Portable Backup Controls
+  const countEl = document.getElementById('pendingOfflineCount');
+  const statusMsgEl = document.getElementById('offlineSyncStatusMsg');
+  const refreshPendingCount = async () => {
+    if (!countEl || !window.SmartAttendOfflineQueue) return;
+    const count = await window.SmartAttendOfflineQueue.getPendingCount();
+    countEl.textContent = count === 0 ? '0 pending (All Synced)' : `${count} pending upload`;
+    countEl.style.color = count === 0 ? '#10b981' : '#f59e0b';
+  };
+  await refreshPendingCount();
+
+  const syncBtn = document.getElementById('syncOfflineNowBtn');
+  if (syncBtn && window.SmartAttendOfflineQueue) {
+    syncBtn.addEventListener('click', async () => {
+      syncBtn.disabled = true;
+      await window.SmartAttendOfflineQueue.ensureOfflineKey();
+      const res = await window.SmartAttendOfflineQueue.syncAll({ silent: true });
+      await refreshPendingCount();
+      if (statusMsgEl) {
+        statusMsgEl.textContent = `Synced ${res.synced} session(s). ${res.remaining} remaining.`;
+      }
+      syncBtn.disabled = false;
+    });
+  }
+
+  const exportBtn = document.getElementById('exportOfflineBackupBtn');
+  if (exportBtn && window.SmartAttendOfflineQueue) {
+    exportBtn.addEventListener('click', async () => {
+      const res = await window.SmartAttendOfflineQueue.exportBackupFile();
+      if (statusMsgEl) {
+        statusMsgEl.textContent = res.exported > 0
+          ? `Exported ${res.exported} signed offline session(s). Open this file on any laptop to upload.`
+          : 'No pending offline sessions to export.';
+      }
+    });
+  }
+
+  const importInput = document.getElementById('importOfflineBackupInput');
+  if (importInput && window.SmartAttendOfflineQueue) {
+    importInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        await window.SmartAttendOfflineQueue.ensureOfflineKey();
+        const res = await window.SmartAttendOfflineQueue.importBackupFile(text);
+        await refreshPendingCount();
+        if (statusMsgEl) {
+          statusMsgEl.textContent = `Imported ${res.imported} session(s), synced ${res.synced} to cloud. ${res.remaining} remaining.`;
+        }
+      } catch (err) {
+        if (statusMsgEl) statusMsgEl.textContent = `Import error: ${err.message}`;
+      }
+      e.target.value = '';
     });
   }
 
@@ -92,6 +199,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     urlInput.value = val;
     localStorage.setItem('ipCameraUrl', val);
+    syncProfessorSettingsToCloud();
 
     const alertBox = document.getElementById('successAlert');
     if(alertBox) {

@@ -3,18 +3,20 @@ color 0b
 title SmartAttend System Launcher
 
 echo ==================================================
-echo   Starting SmartAttend Local Bridge...
+echo   Starting SmartAttend Node.js Backend Server...
 echo ==================================================
-start "SmartAttend Bridge" cmd /k "cd ""python files"" && python local_bridge.py"
+pushd "%~dp0\.."
+start "SmartAttend API Server" cmd /k "npm start"
 
 echo.
-echo Waiting for server to start...
-timeout /t 2 /nobreak >nul
+echo Waiting for server to initialize...
+timeout /t 3 /nobreak >nul
 
 echo.
 echo ==================================================
-echo   Opening Dashboard...
+echo   Opening Professor Portal...
 echo ==================================================
-start "" "html\dashboard1.html"
+start "" "html\Login.html"
+popd
 
 exit

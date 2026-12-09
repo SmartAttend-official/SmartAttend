@@ -5,6 +5,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Student Dashboard - SmartAttend</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#10b981">
   <script>
     if (sessionStorage.getItem('isStudentAuthenticated') !== 'true' && localStorage.getItem('isStudentAuthenticated') !== 'true') {
       window.location.replace('index.html');
@@ -1160,6 +1162,13 @@
 
   <script src="backend/config.js"></script>
   <script src="backend/student_dashboard.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 
 </html>

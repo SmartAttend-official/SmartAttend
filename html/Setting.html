@@ -7,19 +7,37 @@
   <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none';">
   <title>Settings - SmartAttend</title>
   <script src="../backend/config.js"></script>
+  <script src="../backend/config.js"></script>
+  <script src="../backend/offlineQueue.js"></script>
   <script>
-    if (sessionStorage.getItem('isAuthenticated') !== 'true') {
+    const hasSettingAuth = sessionStorage.getItem('isAuthenticated') === 'true' || localStorage.getItem('isAuthenticated') === 'true';
+    if (!hasSettingAuth) {
       window.location.replace('Login.html');
     } else {
-      const userEmail = sessionStorage.getItem('userEmail');
-      const localToken = sessionStorage.getItem('sessionToken');
+      const tok = sessionStorage.getItem('smartattend_token') || localStorage.getItem('smartattend_token');
+      const userEmail = sessionStorage.getItem('userEmail') || localStorage.getItem('userEmail');
+      const localToken = sessionStorage.getItem('sessionToken') || localStorage.getItem('sessionToken');
+      if (tok) {
+        sessionStorage.setItem('smartattend_token', tok);
+        localStorage.setItem('smartattend_token', tok);
+      }
+      if (userEmail) {
+        sessionStorage.setItem('userEmail', userEmail);
+        localStorage.setItem('userEmail', userEmail);
+      }
+      sessionStorage.setItem('isAuthenticated', 'true');
+      localStorage.setItem('isAuthenticated', 'true');
+
       if (userEmail && localToken) {
         const SCRIPT_URL = window.SMART_ATTEND_CONFIG.SCRIPT_URL;
         fetch(`${SCRIPT_URL}?sheet=professor&email=${encodeURIComponent(userEmail)}`)
           .then(res => res.json())
-          .then(data => {
+          .then(async data => {
             if (data && data.length > 0) {
               if (data[0].SessionToken && data[0].SessionToken !== localToken) {
+                if (window.SmartAttendOfflineQueue) {
+                  await window.SmartAttendOfflineQueue.syncAll({ silent: true }).catch(() => {});
+                }
                 alert("Session expired: You logged in from another device.");
                 logoutUser();
               }
@@ -30,6 +48,12 @@
     }
     function logoutUser() {
       sessionStorage.clear();
+      localStorage.removeItem('smartattend_token');
+      localStorage.removeItem('isAuthenticated');
+      localStorage.removeItem('userEmail');
+      localStorage.removeItem('sessionToken');
+      localStorage.removeItem('userName');
+      localStorage.removeItem('userId');
       window.location.replace('Login.html');
     }
     function toggleProfile() {
@@ -773,12 +797,45 @@
           </div>
         </div>
 
+        <!-- Card 6: Cross-Laptop Offline Sync & Portable Backup -->
+        <div class="settings-card">
+          <div class="card-header">
+            <div class="card-icon" style="color: #10b981; background: rgba(16, 185, 129, 0.12);">
+              <i class="fa-solid fa-cloud-arrow-up"></i>
+            </div>
+            <div>
+              <h2>Offline Attendance Sync & Portable Backup</h2>
+              <p>Upload queued offline sessions or export/import signed backup files across laptops</p>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(15, 23, 42, 0.6); padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.06); margin-bottom: 16px;">
+            <div>
+              <div style="font-size: 13px; color: var(--text-muted);">Pending Offline Sessions on This Device</div>
+              <div id="pendingOfflineCount" style="font-size: 20px; font-weight: 700; color: #f8fafc; margin-top: 2px;">Checking...</div>
+            </div>
+            <button class="btn btn-primary" id="syncOfflineNowBtn" type="button">
+              <i class="fa-solid fa-rotate"></i> Sync Now
+            </button>
+          </div>
+
+          <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+            <button class="btn" id="exportOfflineBackupBtn" type="button" style="background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.35); color: #93c5fd;">
+              <i class="fa-solid fa-file-export"></i> Export Pending Backup
+            </button>
+            <label class="btn" for="importOfflineBackupInput" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; cursor: pointer;">
+              <i class="fa-solid fa-file-import"></i> Import Backup on Any Laptop
+            </label>
+            <input type="file" id="importOfflineBackupInput" accept="application/json,.json" style="display: none;">
+          </div>
+          <div id="offlineSyncStatusMsg" style="font-size: 13px; color: var(--text-muted); margin-top: 10px;"></div>
+        </div>
+
       </div>
 
     </div>
   </main>
 
-  <script src="../backend/config.js"></script>
   <script src="../backend/setting.js"></script>
 </body>
 

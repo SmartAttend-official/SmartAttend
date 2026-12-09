@@ -71,6 +71,10 @@ document.getElementById('loginForm').addEventListener('submit', async function (
 			localStorage.setItem('userEmail', email);
 			sessionStorage.setItem('sessionToken', result.sessionToken);
 			localStorage.setItem('sessionToken', result.sessionToken);
+			if (result.offlineKey) {
+				sessionStorage.setItem('smartattend_offline_key', result.offlineKey);
+				localStorage.setItem('smartattend_offline_key', result.offlineKey);
+			}
 			const firstName = user['Professor first_name'] || '';
 			const lastName = user['Professor last_name'] || '';
 			const fullName = (firstName + ' ' + lastName).trim() || user.Name || 'Professor';
@@ -236,6 +240,10 @@ async function verify2FAOTP() {
 			localStorage.setItem('userEmail', _2fa_email);
 			sessionStorage.setItem('sessionToken', result.sessionToken);
 			localStorage.setItem('sessionToken', result.sessionToken);
+			if (result.offlineKey) {
+				sessionStorage.setItem('smartattend_offline_key', result.offlineKey);
+				localStorage.setItem('smartattend_offline_key', result.offlineKey);
+			}
 			const firstName = user['Professor first_name'] || '';
 			const lastName = user['Professor last_name'] || '';
 			const fullName = (firstName + ' ' + lastName).trim() || user.Name || 'Professor';
